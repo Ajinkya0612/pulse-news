@@ -10,6 +10,8 @@ const bodySchema = z.object({
   targetLang: z.string().trim().min(2).max(10),
 });
 
+const SEP = "\n~~~\n";
+
 declare global {
   var __pulseTranslateCache: Map<string, string> | undefined;
 }
@@ -26,15 +28,11 @@ function cacheKey(lang: string, text: string): string {
   return `${lang}:${hash}`;
 }
 
-async function translateSingleFree(text: string, targetLang: string): Promise<string> {
-  const trimmed = text.trim();
-  if (!trimmed) return text;
-
-  // Primary: Google Translate public JSON endpoint (no API key needed)
+async function translateJoinedGoogle(joined: string, targetLang: string): Promise<string | null> {
   try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=${encodeURIComponent(
       targetLang
-    )}&dt=t&q=${encodeURIComponent(trimmed)}`;
+    )}&dt=t&q=${encodeURIComponent(joined)}`;
     const res = await fetch(url, {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -42,35 +40,85 @@ async function translateSingleFree(text: string, targetLang: string): Promise<st
       signal: AbortSignal.timeout(8000),
       cache: "no-store",
     });
-    if (res.ok) {
-      const data = (await res.json()) as Array<Array<[string]>>;
-      const joined = (data?.[0] ?? [])
-        .map((chunk) => (Array.isArray(chunk) ? String(chunk[0] ?? "") : ""))
-        .join("")
-        .trim();
-      if (joined) return joined;
-    }
+    if (!res.ok) return null;
+    const data = (await res.json()) as Array<Array<[string]>>;
+    const out = (data?.[0] ?? [])
+      .map((chunk) => (Array.isArray(chunk) ? String(chunk[0] ?? "") : ""))
+      .join("")
+      .trim();
+    return out || null;
   } catch {
-    // Fall through to MyMemory backup
+    return null;
   }
+}
 
-  // Backup: MyMemory free translation API
+async function translateJoinedMyMemory(joined: string, targetLang: string): Promise<string | null> {
   try {
     const mmLang = targetLang === "zh-CN" ? "zh" : targetLang;
-    const res = await fetch(
-      `https://api.mymemory.translated.net/get?q=${encodeURIComponent(trimmed.slice(0, 480))}&langpair=en|${encodeURIComponent(mmLang)}`,
-      { signal: AbortSignal.timeout(7000), cache: "no-store" }
-    );
-    if (res.ok) {
-      const data = (await res.json()) as { responseData?: { translatedText?: string } };
-      const out = data?.responseData?.translatedText?.trim();
-      if (out && !/MYMEMORY WARNING/i.test(out)) return out;
-    }
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+      joined
+    )}&langpair=en|${encodeURIComponent(mmLang)}`;
+    const res = await fetch(url, {
+      signal: AbortSignal.timeout(8000),
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { responseData?: { translatedText?: string } };
+    const out = data?.responseData?.translatedText?.trim();
+    if (!out || /MYMEMORY WARNING/i.test(out)) return null;
+    return out;
   } catch {
-    // Return original text on total failure
+    return null;
+  }
+}
+
+/**
+ * Groups multiple strings into ~380-char batches separated by `\n~~~\n`
+ * so 30 headlines take only ~5 HTTP calls instead of 60 (prevents 429 rate limits).
+ */
+async function translateFreeBatched(texts: string[], targetLang: string): Promise<string[]> {
+  const results = [...texts];
+  const groups: Array<{ indices: number[]; items: string[] }> = [];
+  let cur: { indices: number[]; items: string[]; len: number } = { indices: [], items: [], len: 0 };
+
+  texts.forEach((text, idx) => {
+    const clean = text.replaceAll("~~~", "—").trim();
+    if (!clean) return;
+    if (cur.items.length > 0 && cur.len + clean.length + SEP.length > 380) {
+      groups.push({ indices: cur.indices, items: cur.items });
+      cur = { indices: [], items: [], len: 0 };
+    }
+    cur.indices.push(idx);
+    cur.items.push(clean);
+    cur.len += clean.length + SEP.length;
+  });
+  if (cur.items.length > 0) {
+    groups.push({ indices: cur.indices, items: cur.items });
   }
 
-  return text;
+  // Run sequentially in small pairs to avoid hammering Google/MyMemory
+  for (let i = 0; i < groups.length; i += 2) {
+    const slice = groups.slice(i, i + 2);
+    await Promise.all(
+      slice.map(async (g) => {
+        const joined = g.items.join(SEP);
+        const raw =
+          (await translateJoinedGoogle(joined, targetLang)) ??
+          (await translateJoinedMyMemory(joined, targetLang));
+        if (!raw) return;
+        const parts = raw.split(/\s*~~~\s*/);
+        if (parts.length === g.items.length) {
+          g.indices.forEach((origIdx, k) => {
+            if (parts[k]?.trim()) results[origIdx] = parts[k].trim();
+          });
+        } else if (g.items.length === 1) {
+          results[g.indices[0]] = raw.trim();
+        }
+      })
+    );
+  }
+
+  return results;
 }
 
 async function translateBatchWithLLM(
@@ -165,9 +213,8 @@ export async function POST(req: NextRequest) {
         output[idx] = text;
         return;
       }
-      const key = cacheKey(lang.code, text);
-      const hit = cache.get(key);
-      if (hit !== undefined) {
+      const hit = cache.get(cacheKey(lang.code, text));
+      if (hit !== undefined && hit !== text) {
         output[idx] = hit;
       } else {
         missingIndices.push(idx);
@@ -175,34 +222,25 @@ export async function POST(req: NextRequest) {
       }
     });
 
-    let engine: "cache" | "llm" | "free" = "cache";
+    let engine: "cache" | "llm" | "free" | "unavailable" = "cache";
     if (missingTexts.length > 0) {
-      let translated = await translateBatchWithLLM(missingTexts, `${lang.label} (${lang.nativeName})`);
+      let translated = await translateBatchWithLLM(
+        missingTexts,
+        `${lang.label} (${lang.nativeName})`
+      );
       if (translated) {
         engine = "llm";
       } else {
-        engine = "free";
-        translated = new Array<string>(missingTexts.length);
-        const concurrency = 6;
-        for (let i = 0; i < missingTexts.length; i += concurrency) {
-          const slice = missingTexts.slice(i, i + concurrency);
-          const done = await Promise.all(
-            slice.map((t) => translateSingleFree(t, lang.code))
-          );
-          done.forEach((val, j) => {
-            translated![i + j] = val;
-          });
-        }
+        translated = await translateFreeBatched(missingTexts, lang.code);
+        const changedCount = translated.filter((t, i) => t !== missingTexts[i]).length;
+        engine = changedCount > 0 ? "free" : "unavailable";
       }
 
-      // Keep cache bounded (~4000 entries)
-      if (cache.size > 4000) {
-        cache.clear();
-      }
+      if (cache.size > 4000) cache.clear();
       missingIndices.forEach((origIdx, k) => {
         const result = translated![k] ?? texts[origIdx];
         output[origIdx] = result;
-        if (result !== texts[origIdx]) {
+        if (result && result !== texts[origIdx]) {
           cache.set(cacheKey(lang.code, texts[origIdx]), result);
         }
       });
