@@ -36,6 +36,93 @@ declare global {
   var __pulseWidgetCache: Map<string, CacheEntry> | undefined;
 }
 
+async function fetchWeather(lat: number, lon: number, label: string): Promise<WidgetData["weather"]> {
+  // Primary: Open-Meteo
+  try {
+    const res = await fetch(
+      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,wind_speed_10m`,
+      { signal: AbortSignal.timeout(5000), cache: "no-store" }
+    );
+    if (res.ok) {
+      const json = (await res.json()) as {
+        current?: { temperature_2m?: number; weather_code?: number; wind_speed_10m?: number };
+      };
+      if (json.current && Number.isFinite(json.current.temperature_2m)) {
+        return {
+          tempC: Math.round(Number(json.current.temperature_2m)),
+          condition: wmoCodeToLabel(Number(json.current.weather_code ?? 0)),
+          windKmh: Math.round(Number(json.current.wind_speed_10m ?? 0)),
+        };
+      }
+    }
+  } catch {
+    // Fall through to wttr.in backup
+  }
+
+  // Backup: wttr.in (reliable on cloud IPs like Render)
+  try {
+    const target = label && label !== "Local" ? label : `${lat},${lon}`;
+    const res = await fetch(`https://wttr.in/${encodeURIComponent(target)}?format=j1`, {
+      headers: { "User-Agent": "curl/8.0" },
+      signal: AbortSignal.timeout(6000),
+      cache: "no-store",
+    });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        current_condition?: Array<{
+          temp_C?: string;
+          windspeedKmph?: string;
+          weatherDesc?: Array<{ value?: string }>;
+        }>;
+      };
+      const cur = json.current_condition?.[0];
+      if (cur && cur.temp_C !== undefined) {
+        return {
+          tempC: Math.round(Number(cur.temp_C)),
+          condition: cur.weatherDesc?.[0]?.value || "Clear",
+          windKmh: Math.round(Number(cur.windspeedKmph ?? 0)),
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
+async function fetchBtcPrice(): Promise<number | null> {
+  // Primary: CoinGecko
+  try {
+    const res = await fetch(
+      "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd",
+      { signal: AbortSignal.timeout(5000), cache: "no-store" }
+    );
+    if (res.ok) {
+      const json = (await res.json()) as { bitcoin?: { usd?: number } };
+      if (json.bitcoin?.usd) return Math.round(Number(json.bitcoin.usd));
+    }
+  } catch {
+    // Fall through to Coinbase backup
+  }
+
+  // Backup: Coinbase public spot price (rarely rate-limits cloud hosts)
+  try {
+    const res = await fetch("https://api.coinbase.com/v2/prices/BTC-USD/spot", {
+      signal: AbortSignal.timeout(5000),
+      cache: "no-store",
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { data?: { amount?: string } };
+      if (json.data?.amount) return Math.round(Number(json.data.amount));
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
 export async function getWidgetData(params?: {
   city?: string;
   lat?: number;
@@ -54,49 +141,30 @@ export async function getWidgetData(params?: {
     globalThis.__pulseWidgetCache = new Map();
   }
   const cached = globalThis.__pulseWidgetCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
+  if (cached && cached.expiresAt > Date.now() && cached.data.weather) {
     return cached.data;
   }
 
-  const [weatherRes, fxRes, btcRes] = await Promise.allSettled([
-    fetch(
-      `https://api.open-meteo.com/v1/forecast?latitude=${coords.lat}&longitude=${coords.lon}&current=temperature_2m,weather_code,wind_speed_10m`,
-      { signal: AbortSignal.timeout(6000), cache: "no-store" }
-    ).then((r) => (r.ok ? r.json() : null)),
+  const [weather, fxRes, btcUsd] = await Promise.all([
+    fetchWeather(coords.lat, coords.lon, coords.label),
     fetch("https://api.frankfurter.app/latest?from=USD&to=INR,EUR,GBP", {
       signal: AbortSignal.timeout(6000),
       cache: "no-store",
-    }).then((r) => (r.ok ? r.json() : null)),
-    fetch("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd", {
-      signal: AbortSignal.timeout(6000),
-      cache: "no-store",
-    }).then((r) => (r.ok ? r.json() : null)),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+    fetchBtcPrice(),
   ]);
 
-  let weather: WidgetData["weather"] = null;
-  if (weatherRes.status === "fulfilled" && weatherRes.value?.current) {
-    const cur = weatherRes.value.current;
-    weather = {
-      tempC: Math.round(Number(cur.temperature_2m)),
-      condition: wmoCodeToLabel(Number(cur.weather_code ?? 0)),
-      windKmh: Math.round(Number(cur.wind_speed_10m ?? 0)),
-    };
-  }
-
   let fx: WidgetData["fx"] = null;
-  if (fxRes.status === "fulfilled" && fxRes.value?.rates) {
-    const rates = fxRes.value.rates as { INR?: number; EUR?: number; GBP?: number };
+  if (fxRes?.rates) {
+    const rates = fxRes.rates as { INR?: number; EUR?: number; GBP?: number };
     const usdInr = rates.INR ? Number(rates.INR) : null;
     fx = {
       usdInr: usdInr ? Math.round(usdInr * 100) / 100 : null,
       eurInr: usdInr && rates.EUR ? Math.round((usdInr / Number(rates.EUR)) * 100) / 100 : null,
       gbpInr: usdInr && rates.GBP ? Math.round((usdInr / Number(rates.GBP)) * 100) / 100 : null,
     };
-  }
-
-  let btcUsd: number | null = null;
-  if (btcRes.status === "fulfilled" && btcRes.value?.bitcoin?.usd) {
-    btcUsd = Math.round(Number(btcRes.value.bitcoin.usd));
   }
 
   const data: WidgetData = {
@@ -109,7 +177,7 @@ export async function getWidgetData(params?: {
 
   globalThis.__pulseWidgetCache.set(cacheKey, {
     data,
-    expiresAt: Date.now() + 15 * 60 * 1000,
+    expiresAt: Date.now() + (weather ? 15 * 60 * 1000 : 2 * 60 * 1000),
   });
 
   return data;

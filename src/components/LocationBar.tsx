@@ -47,6 +47,39 @@ export function LocationBar({
   }, [query]);
 
   async function detectViaIp() {
+    // Call ipwho.is directly from the user's browser first so it detects the USER's city
+    // (not Render's US datacenter IP) and avoids shared cloud IP rate limits.
+    try {
+      const clientRes = await fetch("https://ipwho.is/", { signal: AbortSignal.timeout(6000) });
+      if (clientRes.ok) {
+        const d = (await clientRes.json()) as {
+          success?: boolean;
+          city?: string;
+          region?: string;
+          country?: string;
+          country_code?: string;
+          latitude?: number;
+          longitude?: number;
+        };
+        if (d.success && Number.isFinite(d.latitude) && Number.isFinite(d.longitude)) {
+          const loc: UserLocation = {
+            city: d.city || d.region || "Local",
+            region: d.region || "",
+            country: d.country || "",
+            countryCode: d.country_code || "IN",
+            lat: Number(d.latitude),
+            lon: Number(d.longitude),
+            source: "ip",
+          };
+          onSelectLocation(loc, true);
+          pushToast(`Detected ${loc.city}${loc.region ? `, ${loc.region}` : ""} (via IP)`, "success");
+          return;
+        }
+      }
+    } catch {
+      // Fall through to server proxy
+    }
+
     const res = await fetch("/api/location/ip");
     if (!res.ok) throw new Error("IP location unavailable");
     const loc = (await res.json()) as UserLocation;
