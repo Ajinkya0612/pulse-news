@@ -7,6 +7,7 @@ interface AudioBriefingButtonProps {
   text: string;
   label?: string;
   compact?: boolean;
+  speechLocale?: string;
 }
 
 const RATES = [1, 1.25, 1.5];
@@ -15,6 +16,7 @@ export function AudioBriefingButton({
   text,
   label = "Listen",
   compact = false,
+  speechLocale = "en-US",
 }: AudioBriefingButtonProps) {
   const [supported, setSupported] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -37,7 +39,7 @@ export function AudioBriefingButton({
     synth.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.rate = rate;
-    utterance.lang = "en-US";
+    utterance.lang = speechLocale;
     utterance.onend = () => {
       setSpeaking(false);
       setPaused(false);

@@ -10,6 +10,7 @@ import {
   ExternalLink,
   FileText,
   Flame,
+  Languages,
   Layers,
   Loader2,
   MapPin,
@@ -22,6 +23,7 @@ import type { ArticleRecord } from "@/lib/types";
 import { articleToMarkdown, formatFullDate, formatRelativeTime, getHostname } from "@/lib/utils";
 import { AngleBadge } from "./AngleBadge";
 import { AudioBriefingButton } from "./AudioBriefingButton";
+import { useLanguage } from "./LanguageProvider";
 import { SourceAvatar } from "./SourceAvatar";
 import { useToast } from "./ToastProvider";
 
@@ -39,14 +41,51 @@ export function ArticleDrawer({
   onTopicClick,
 }: ArticleDrawerProps) {
   const { pushToast } = useToast();
+  const { lang, langInfo, translateTexts } = useLanguage();
   const [summarizing, setSummarizing] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [translating, setTranslating] = useState(false);
+  const [tr, setTr] = useState<{
+    title: string;
+    summary: string;
+    excerpt: string;
+    keyPoints: string[];
+  } | null>(null);
 
   useEffect(() => {
     setImgFailed(false);
+    setShowOriginal(false);
   }, [article?.id]);
+
+  useEffect(() => {
+    if (!article || lang === "en" || showOriginal) {
+      setTr(null);
+      return;
+    }
+    let active = true;
+    setTranslating(true);
+    const kp = article.keyPoints ?? [];
+    const batch = [article.title, article.summary, article.rawExcerpt ?? "", ...kp];
+    void translateTexts(batch, lang)
+      .then((out) => {
+        if (!active) return;
+        setTr({
+          title: out[0] ?? article.title,
+          summary: out[1] ?? article.summary,
+          excerpt: out[2] ?? article.rawExcerpt ?? "",
+          keyPoints: out.slice(3),
+        });
+      })
+      .finally(() => {
+        if (active) setTranslating(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [article, lang, showOriginal, translateTexts]);
 
   useEffect(() => {
     if (!article) return;
@@ -125,6 +164,12 @@ export function ArticleDrawer({
     }
   }
 
+  const displayTitle = tr?.title ?? article.title;
+  const displaySummary = tr?.summary ?? article.summary;
+  const displayExcerpt = tr?.excerpt ?? article.rawExcerpt;
+  const displayKeyPoints = tr?.keyPoints ?? article.keyPoints;
+  const isRtl = Boolean(tr && langInfo.rtl && !showOriginal);
+
   const modeBadge =
     article.summaryMode === "gemini"
       ? "Gemini AI Summary"
@@ -171,7 +216,27 @@ export function ArticleDrawer({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-6 space-y-6">
+        <div className="flex-1 overflow-y-auto px-6 py-6 space-y-6" dir={isRtl ? "rtl" : "ltr"}>
+          {lang !== "en" && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 px-3 py-1.5 text-xs">
+              <span className="inline-flex items-center gap-1.5 text-[var(--ink-secondary)]">
+                <Languages className="h-3.5 w-3.5 text-[var(--accent)]" />
+                {translating
+                  ? `Translating to ${langInfo.nativeName}…`
+                  : showOriginal
+                    ? "Showing original English"
+                    : `Translated to ${langInfo.nativeName}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowOriginal((v) => !v)}
+                className="font-medium text-[var(--accent)] hover:underline cursor-pointer"
+              >
+                {showOriginal ? `Translate to ${langInfo.label}` : "Show original"}
+              </button>
+            </div>
+          )}
+
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-[var(--ink-muted)]">
               <span className="rounded-md bg-[var(--surface-muted)] px-2 py-0.5 text-[var(--ink-secondary)] font-sans font-medium">
@@ -191,7 +256,7 @@ export function ArticleDrawer({
             </div>
 
             <h2 className="font-serif text-2xl sm:text-3xl font-semibold leading-tight tracking-tight text-[var(--ink)]">
-              {article.title}
+              {displayTitle}
             </h2>
 
             {article.author && (
@@ -220,7 +285,8 @@ export function ArticleDrawer({
                 <AudioBriefingButton
                   compact
                   label="Listen"
-                  text={`${article.title}. ${article.summary}`}
+                  speechLocale={tr && !showOriginal ? langInfo.speechLocale : "en-US"}
+                  text={`${displayTitle}. ${displaySummary}`}
                 />
                 <button
                   type="button"
@@ -237,15 +303,15 @@ export function ArticleDrawer({
                 </button>
               </div>
             </div>
-            <p className="text-[15px] leading-relaxed text-[var(--ink)]">{article.summary}</p>
-            {article.keyPoints.filter((kp) => !article.summary.includes(kp.slice(0, 50))).length > 0 && (
+            <p className="text-[15px] leading-relaxed text-[var(--ink)]">{displaySummary}</p>
+            {displayKeyPoints.filter((kp) => !displaySummary.includes(kp.slice(0, 50))).length > 0 && (
               <div className="pt-2 border-t border-[var(--border)]/60 space-y-1.5">
                 <p className="text-[11px] font-mono uppercase tracking-wider text-[var(--ink-muted)]">
                   Key Takeaways
                 </p>
                 <ul className="space-y-1.5 text-sm text-[var(--ink-secondary)]">
-                  {article.keyPoints
-                    .filter((kp) => !article.summary.includes(kp.slice(0, 50)))
+                  {displayKeyPoints
+                    .filter((kp) => !displaySummary.includes(kp.slice(0, 50)))
                     .map((kp, i) => (
                       <li key={i} className="flex items-start gap-2">
                         <span className="mt-2 h-1.5 w-1.5 rounded-full bg-[var(--accent)] shrink-0" />
@@ -257,13 +323,13 @@ export function ArticleDrawer({
             )}
           </section>
 
-          {article.rawExcerpt && article.rawExcerpt.length > article.summary.length + 40 && (
+          {displayExcerpt && displayExcerpt.length > displaySummary.length + 40 && (
             <section className="space-y-2">
               <h3 className="text-xs font-mono uppercase tracking-wider text-[var(--ink-muted)]">
                 Feed Excerpt
               </h3>
               <p className="text-sm leading-relaxed text-[var(--ink-secondary)]">
-                {article.rawExcerpt}
+                {displayExcerpt}
               </p>
             </section>
           )}

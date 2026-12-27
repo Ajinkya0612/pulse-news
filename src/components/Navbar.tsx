@@ -3,8 +3,10 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bell, Bookmark, MessageSquareText, Newspaper, Rss, Sparkles } from "lucide-react";
+import { Bell, Bookmark, Languages, MessageSquareText, Newspaper, Rss, Sparkles } from "lucide-react";
+import { LANGUAGE_GROUPS, LANGUAGES } from "@/lib/languages";
 import { AskNewsDrawer } from "./AskNewsDrawer";
+import { useLanguage } from "./LanguageProvider";
 import { ThemeToggle } from "./ThemeToggle";
 
 const NAV_ITEMS = [
@@ -18,6 +20,7 @@ const NAV_ITEMS = [
 export function Navbar() {
   const pathname = usePathname();
   const [askOpen, setAskOpen] = useState(false);
+  const { lang, setLang } = useLanguage();
 
   return (
     <>
@@ -66,6 +69,26 @@ export function Navbar() {
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <div className="relative inline-flex items-center" title="Translate news language">
+              <Languages className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[var(--ink-muted)]" />
+              <select
+                value={lang}
+                onChange={(e) => setLang(e.target.value)}
+                aria-label="Translate news language"
+                className="h-9 pl-7 pr-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs font-medium text-[var(--ink)] focus:outline-none focus:border-[var(--accent)] cursor-pointer max-w-[115px] sm:max-w-[135px]"
+              >
+                <option value="en">English</option>
+                {LANGUAGE_GROUPS.map((group) => (
+                  <optgroup key={group} label={group}>
+                    {LANGUAGES.filter((l) => l.group === group).map((l) => (
+                      <option key={l.code} value={l.code}>
+                        {l.nativeName} ({l.code.toUpperCase()})
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
             <button
               type="button"
               onClick={() => setAskOpen(true)}

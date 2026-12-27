@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono, Newsreader } from "next/font/google";
 import "./globals.css";
+import { LanguageProvider } from "@/components/LanguageProvider";
 import { Navbar } from "@/components/Navbar";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { ToastProvider } from "@/components/ToastProvider";
@@ -72,7 +73,8 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col bg-[var(--bg)] text-[var(--ink)] transition-colors duration-200">
         <ServiceWorkerRegister />
         <ToastProvider>
-          <Navbar />
+          <LanguageProvider>
+            <Navbar />
           <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
             {children}
           </main>
@@ -87,6 +89,7 @@ export default function RootLayout({
               </p>
             </div>
           </footer>
+          </LanguageProvider>
         </ToastProvider>
       </body>
     </html>

@@ -11,6 +11,7 @@ import {
   ExternalLink,
   FileJson,
   Flame,
+  Languages,
   Loader2,
   Printer,
   RefreshCw,
@@ -27,11 +28,19 @@ import {
 } from "@/lib/utils";
 import { ArticleDrawer } from "@/components/ArticleDrawer";
 import { AudioBriefingButton } from "@/components/AudioBriefingButton";
+import { useLanguage } from "@/components/LanguageProvider";
 import { useToast } from "@/components/ToastProvider";
 
 export default function DigestPage() {
   const { pushToast } = useToast();
+  const { lang, langInfo, translateTexts } = useLanguage();
   const [digest, setDigest] = useState<DigestRecord | null>(null);
+  const [trDigest, setTrDigest] = useState<{
+    headline: string;
+    overview: string;
+    articles: Record<string, { title: string; summary: string }>;
+  } | null>(null);
+  const [translating, setTranslating] = useState(false);
   const [availableDates, setAvailableDates] = useState<string[]>([]);
   const [selectedDate, setSelectedDate] = useState<string>("");
   const [loading, setLoading] = useState(true);
@@ -216,7 +225,46 @@ export default function DigestPage() {
     }
   }
 
+  useEffect(() => {
+    if (!digest || lang === "en") {
+      setTrDigest(null);
+      setTranslating(false);
+      return;
+    }
+    let active = true;
+    setTranslating(true);
+    const batch = [
+      digest.headline,
+      digest.overview,
+      ...digest.articles.flatMap((a) => [a.title, a.summary]),
+    ];
+    void translateTexts(batch, lang)
+      .then((out) => {
+        if (!active) return;
+        const map: Record<string, { title: string; summary: string }> = {};
+        digest.articles.forEach((a, i) => {
+          map[a.id] = {
+            title: out[2 + i * 2] ?? a.title,
+            summary: out[2 + i * 2 + 1] ?? a.summary,
+          };
+        });
+        setTrDigest({
+          headline: out[0] ?? digest.headline,
+          overview: out[1] ?? digest.overview,
+          articles: map,
+        });
+      })
+      .finally(() => {
+        if (active) setTranslating(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [digest, lang, translateTexts]);
+
   const maxCatCount = digest?.categoryBreakdown[0]?.count ?? 1;
+  const shownHeadline = trDigest?.headline ?? digest?.headline ?? "";
+  const shownOverview = trDigest?.overview ?? digest?.overview ?? "";
 
   return (
     <div className="space-y-8">
@@ -256,9 +304,13 @@ export default function DigestPage() {
           {digest && (
             <AudioBriefingButton
               label="Listen Briefing"
-              text={`${digest.headline}. ${digest.overview}. Top stories: ${digest.articles
+              speechLocale={lang !== "en" ? langInfo.speechLocale : "en-US"}
+              text={`${shownHeadline}. ${shownOverview}. ${digest.articles
                 .slice(0, 6)
-                .map((a, i) => `Number ${i + 1}: ${a.title}, from ${a.sourceName}.`)
+                .map((a, i) => {
+                  const t = trDigest?.articles[a.id]?.title ?? a.title;
+                  return `${i + 1}: ${t}, ${a.sourceName}.`;
+                })
                 .join(" ")}`}
             />
           )}
@@ -476,7 +528,15 @@ export default function DigestPage() {
           </Link>
         </div>
       ) : (
-        <div className="space-y-8 animate-fade-up">
+        <div className="space-y-8 animate-fade-up" dir={langInfo.rtl ? "rtl" : "ltr"}>
+          {lang !== "en" && (
+            <div className="no-print inline-flex items-center gap-2 text-xs text-[var(--accent)] bg-[var(--accent-soft)]/70 rounded-lg px-3.5 py-2">
+              <Languages className="h-3.5 w-3.5" />
+              {translating
+                ? `Translating briefing to ${langInfo.nativeName}…`
+                : `Translated to ${langInfo.nativeName} (${langInfo.label})`}
+            </div>
+          )}
           {/* Editorial Lead Card */}
           <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 sm:p-10 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-[var(--ink-muted)]">
@@ -490,11 +550,11 @@ export default function DigestPage() {
             </div>
 
             <h2 className="font-serif text-3xl sm:text-4xl font-semibold tracking-tight leading-tight text-[var(--ink)]">
-              {digest.headline}
+              {shownHeadline}
             </h2>
 
             <p className="text-base sm:text-lg leading-relaxed text-[var(--ink-secondary)] max-w-3xl">
-              {digest.overview}
+              {shownOverview}
             </p>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-5 border-t border-[var(--border)]">
@@ -585,11 +645,11 @@ export default function DigestPage() {
                     </div>
 
                     <h4 className="font-serif text-xl font-semibold text-[var(--ink)] leading-snug hover:text-[var(--accent)] transition-colors">
-                      {article.title}
+                      {trDigest?.articles[article.id]?.title ?? article.title}
                     </h4>
 
                     <p className="text-sm text-[var(--ink-secondary)] leading-relaxed">
-                      {article.summary}
+                      {trDigest?.articles[article.id]?.summary ?? article.summary}
                     </p>
                   </div>
 

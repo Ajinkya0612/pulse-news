@@ -5,6 +5,7 @@ import {
   Clock,
   Flame,
   Globe,
+  Languages,
   LayoutGrid,
   List,
   Loader2,
@@ -35,6 +36,7 @@ import { formatRelativeTime } from "@/lib/utils";
 import { ArticleCard } from "./ArticleCard";
 import { ArticleDrawer } from "./ArticleDrawer";
 import { BreakingTicker } from "./BreakingTicker";
+import { useLanguage } from "./LanguageProvider";
 import { LocationBar } from "./LocationBar";
 import { QuickWidgetsStrip } from "./QuickWidgetsStrip";
 import { useToast } from "./ToastProvider";
@@ -69,7 +71,10 @@ const AUTO_REFRESH_OPTIONS = [
 
 export function FeedClient() {
   const { pushToast } = useToast();
+  const { lang, langInfo, setLang, translateTexts } = useLanguage();
   const [articles, setArticles] = useState<ArticleRecord[]>([]);
+  const [translatedMap, setTranslatedMap] = useState<Record<string, { title: string; summary: string }>>({});
+  const [translatingFeed, setTranslatingFeed] = useState(false);
   const [total, setTotal] = useState(0);
   const [trendingTopics, setTrendingTopics] = useState<TopicCount[]>([]);
   const [categoryCounts, setCategoryCounts] = useState<CategoryCount[]>([]);
@@ -455,6 +460,46 @@ export function FeedClient() {
     }
   }
 
+  useEffect(() => {
+    if (lang === "en" || articles.length === 0) {
+      setTranslatedMap({});
+      setTranslatingFeed(false);
+      return;
+    }
+    let active = true;
+    setTranslatingFeed(true);
+    const texts: string[] = [];
+    for (const a of articles) {
+      texts.push(a.title, a.summary);
+    }
+    void translateTexts(texts, lang)
+      .then((out) => {
+        if (!active) return;
+        const next: Record<string, { title: string; summary: string }> = {};
+        articles.forEach((a, i) => {
+          next[a.id] = {
+            title: out[i * 2] ?? a.title,
+            summary: out[i * 2 + 1] ?? a.summary,
+          };
+        });
+        setTranslatedMap(next);
+      })
+      .finally(() => {
+        if (active) setTranslatingFeed(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [lang, articles, translateTexts]);
+
+  const displayedArticles =
+    lang === "en"
+      ? articles
+      : articles.map((a) => {
+          const hit = translatedMap[a.id];
+          return hit ? { ...a, title: hit.title, summary: hit.summary } : a;
+        });
+
   const hasFilters =
     category !== "All" ||
     sourceId !== "all" ||
@@ -466,9 +511,9 @@ export function FeedClient() {
     !hasFilters &&
     (sort === "trending" || sort === "nearme") &&
     viewMode === "grid" &&
-    articles.length > 0;
-  const heroArticle = showHero ? articles[0] : null;
-  const gridArticles = showHero ? articles.slice(1) : articles;
+    displayedArticles.length > 0;
+  const heroArticle = showHero ? displayedArticles[0] : null;
+  const gridArticles = showHero ? displayedArticles.slice(1) : displayedArticles;
 
   const categoryCountMap = new Map(categoryCounts.map((c) => [c.category, c.count]));
 
@@ -784,6 +829,24 @@ export function FeedClient() {
         </div>
       </section>
 
+      {lang !== "en" && (
+        <div className="flex items-center justify-between text-xs bg-[var(--accent-soft)]/70 text-[var(--accent)] rounded-lg px-3.5 py-2">
+          <span className="inline-flex items-center gap-2">
+            <Languages className="h-3.5 w-3.5 shrink-0" />
+            {translatingFeed
+              ? `Translating visible headlines to ${langInfo.nativeName} (${langInfo.label})…`
+              : `Translated to ${langInfo.nativeName} (${langInfo.label})`}
+          </span>
+          <button
+            type="button"
+            onClick={() => setLang("en")}
+            className="font-medium hover:underline cursor-pointer"
+          >
+            Back to English
+          </button>
+        </div>
+      )}
+
       {sort === "foryou" && (
         <div className="text-xs text-[var(--accent)] bg-[var(--accent-soft)]/70 rounded-lg px-3.5 py-2 flex items-center gap-2">
           <UserCheck className="h-3.5 w-3.5 shrink-0" />
@@ -873,7 +936,7 @@ export function FeedClient() {
           </div>
         </div>
       ) : (
-        <div className="space-y-6 animate-fade-up">
+        <div className="space-y-6 animate-fade-up" dir={langInfo.rtl ? "rtl" : "ltr"}>
           {heroArticle && (
             <ArticleCard
               article={heroArticle}
