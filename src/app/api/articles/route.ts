@@ -46,6 +46,7 @@ export async function GET(req: NextRequest) {
       read,
       range,
       edition,
+      country: sp.get("country") ?? undefined,
       cluster: sp.get("cluster") !== "false",
       watchlistOnly: sp.get("watchlist") === "true",
       lat: Number.isFinite(lat) ? lat : undefined,

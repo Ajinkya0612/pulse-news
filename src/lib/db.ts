@@ -21,6 +21,7 @@ import type {
 } from "./types";
 import { getActiveAiMode, inferReadingAngle } from "./ai";
 import { clusterArticles } from "./cluster";
+import { getCountryByCode } from "./countries";
 import { detectArticleLocation, haversineKm } from "./geo";
 
 const DATA_DIR = process.env.DATA_DIR?.trim() || path.join(process.cwd(), "data");
@@ -445,6 +446,7 @@ export function queryArticles(params: {
   read?: "read" | "unread";
   range?: TimeRange;
   edition?: Edition;
+  country?: string;
   cluster?: boolean;
   watchlistOnly?: boolean;
   lat?: number;
@@ -492,7 +494,15 @@ export function queryArticles(params: {
     where.push("a.published_at >= ?");
     args.push(cutoff);
   }
-  if (params.edition === "india") {
+  if (params.country && params.country !== "ALL") {
+    const entry = getCountryByCode(params.country);
+    if (entry) {
+      const sid = `country-${entry.code.toLowerCase()}`;
+      const p = `%${entry.name}%`;
+      where.push("(a.source_id = ? OR a.title LIKE ? OR a.summary LIKE ? OR a.topics LIKE ?)");
+      args.push(sid, p, p, p);
+    }
+  } else if (params.edition === "india") {
     const placeholders = INDIA_SOURCE_IDS.map(() => "?").join(",");
     where.push(`(a.source_id IN (${placeholders}) OR a.category = 'India' OR a.topics LIKE '%"India"%')`);
     args.push(...INDIA_SOURCE_IDS);

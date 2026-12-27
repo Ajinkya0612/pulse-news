@@ -30,6 +30,7 @@ import {
   type TopicCount,
   type UserLocation,
 } from "@/lib/types";
+import { COUNTRY_REGIONS, getCountryByCode, WORLD_COUNTRIES } from "@/lib/countries";
 import { formatRelativeTime } from "@/lib/utils";
 import { ArticleCard } from "./ArticleCard";
 import { ArticleDrawer } from "./ArticleDrawer";
@@ -81,6 +82,8 @@ export function FeedClient() {
   const [sort, setSort] = useState<SortOption>("trending");
   const [range, setRange] = useState<TimeRange>("7d");
   const [edition, setEdition] = useState<Edition>("all");
+  const [country, setCountry] = useState<string>("ALL");
+  const [fetchingCountry, setFetchingCountry] = useState(false);
   const [viewMode, setViewMode] = useState<"grid" | "compact">("grid");
   const [autoRefreshMin, setAutoRefreshMin] = useState<number>(0);
   const [userLocation, setUserLocation] = useState<UserLocation | null>(null);
@@ -177,6 +180,7 @@ export function FeedClient() {
         if (category !== "All") qs.set("category", category);
         if (sourceId !== "all") qs.set("sourceId", sourceId);
         if (topic) qs.set("topic", topic);
+        if (country !== "ALL") qs.set("country", country);
         if (searchQuery) qs.set("q", searchQuery);
         if (userLocation) {
           qs.set("lat", String(userLocation.lat));
@@ -206,7 +210,7 @@ export function FeedClient() {
         setLoadingMore(false);
       }
     },
-    [category, sourceId, topic, sort, range, edition, searchQuery, userLocation, pushToast]
+    [category, sourceId, topic, country, sort, range, edition, searchQuery, userLocation, pushToast]
   );
 
   const handleRefreshFeeds = useCallback(
@@ -277,7 +281,7 @@ export function FeedClient() {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [category, sourceId, topic, sort, range, edition, searchQuery, userLocation]);
+  }, [category, sourceId, topic, country, sort, range, edition, searchQuery, userLocation]);
 
   async function handleToggleBookmark(article: ArticleRecord) {
     try {
@@ -346,10 +350,37 @@ export function FeedClient() {
     setCategory("All");
     setSourceId("all");
     setTopic("");
+    setCountry("ALL");
     setSearchInput("");
     setSearchQuery("");
     setEdition("all");
     setRange("all");
+  }
+
+  async function handleSelectCountry(code: string) {
+    setCountry(code);
+    if (code === "ALL") return;
+    const entry = getCountryByCode(code);
+    if (!entry) return;
+    setFetchingCountry(true);
+    try {
+      const res = await fetch("/api/location/country-news", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      if (!res.ok) throw new Error();
+      const data = (await res.json()) as { ingest?: { added?: number } };
+      await Promise.all([loadMeta(), loadArticles(0, false)]);
+      pushToast(
+        `${entry.flag} Loaded ${entry.name} (${data.ingest?.added ?? 0} new stories)`,
+        "success"
+      );
+    } catch {
+      pushToast(`Could not fetch latest news for ${entry.name}.`, "error");
+    } finally {
+      setFetchingCountry(false);
+    }
   }
 
   function updateEdition(next: Edition) {
@@ -428,6 +459,7 @@ export function FeedClient() {
     category !== "All" ||
     sourceId !== "all" ||
     Boolean(topic) ||
+    country !== "ALL" ||
     Boolean(searchQuery) ||
     edition !== "all";
   const showHero =
@@ -638,6 +670,27 @@ export function FeedClient() {
 
           <div className="relative">
             <select
+              value={country}
+              onChange={(e) => void handleSelectCountry(e.target.value)}
+              disabled={fetchingCountry}
+              aria-label="Filter by country"
+              className="h-8 px-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs font-medium text-[var(--ink-secondary)] focus:outline-none focus:border-[var(--accent)] cursor-pointer max-w-[175px] disabled:opacity-60"
+            >
+              <option value="ALL">🌍 All Countries (36)</option>
+              {COUNTRY_REGIONS.map((region) => (
+                <optgroup key={region} label={region}>
+                  {WORLD_COUNTRIES.filter((c) => c.region === region).map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.flag} {c.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </div>
+
+          <div className="relative">
+            <select
               value={sourceId}
               onChange={(e) => setSourceId(e.target.value)}
               aria-label="Filter by source"
@@ -747,7 +800,11 @@ export function FeedClient() {
         <div className="flex items-center justify-between text-xs text-[var(--ink-muted)] bg-[var(--surface-muted)]/60 rounded-lg px-3.5 py-2">
           <span>
             Showing <strong className="text-[var(--ink)]">{total}</strong> matching stories
-            {edition !== "all" ? ` · ${edition.toUpperCase()} Edition` : ""}
+            {country !== "ALL"
+              ? ` · ${getCountryByCode(country)?.flag ?? ""} ${getCountryByCode(country)?.name ?? country}`
+              : edition !== "all"
+                ? ` · ${edition.toUpperCase()} Edition`
+                : ""}
             {topic ? ` for #${topic}` : ""}
             {searchQuery ? ` matching "${searchQuery}"` : ""}
           </span>
