@@ -18,31 +18,38 @@ import type { Category, IngestSourceResult, IngestSummary, SourceRecord } from "
 const USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
-const TOI_FALLBACK_QUERY: Record<string, string> = {
-  "toi-top": "site:timesofindia.indiatimes.com",
-  "toi-india": "site:timesofindia.indiatimes.com india",
-  "toi-business": "site:timesofindia.indiatimes.com business",
-  "toi-sports": "site:timesofindia.indiatimes.com sports",
-  "toi-tech": "site:timesofindia.indiatimes.com technology",
-  "toi-entertainment": "site:timesofindia.indiatimes.com entertainment",
+const PUBLISHER_FALLBACK_QUERY: Record<string, { q: string; gl: string }> = {
+  "toi-top": { q: "site:timesofindia.indiatimes.com", gl: "IN" },
+  "toi-india": { q: "site:timesofindia.indiatimes.com india", gl: "IN" },
+  "toi-business": { q: "site:timesofindia.indiatimes.com business", gl: "IN" },
+  "toi-sports": { q: "site:timesofindia.indiatimes.com sports", gl: "IN" },
+  "toi-tech": { q: "site:timesofindia.indiatimes.com technology", gl: "IN" },
+  "toi-entertainment": { q: "site:timesofindia.indiatimes.com entertainment", gl: "IN" },
+  espn: { q: "site:espn.com sports", gl: "US" },
+  espncricinfo: { q: "site:espncricinfo.com cricket", gl: "IN" },
 };
 
 function getGoogleNewsFallbackUrl(source: SourceRecord): string | null {
-  const mapped = TOI_FALLBACK_QUERY[source.id];
+  const mapped = PUBLISHER_FALLBACK_QUERY[source.id];
   if (mapped) {
-    return `https://news.google.com/rss/search?q=${encodeURIComponent(mapped)}&hl=en-IN&gl=IN&ceid=IN:en`;
+    return `https://news.google.com/rss/search?q=${encodeURIComponent(mapped.q)}&hl=en-${mapped.gl}&gl=${mapped.gl}&ceid=${mapped.gl}:en`;
   }
   try {
     const host = new URL(source.url).hostname.replace(/^www\./, "");
-    if (host.includes("indiatimes.com")) {
+    if (host && !host.includes("news.google.com") && !host.includes("arxiv.org")) {
       const catTerm = source.category.toLowerCase();
+      const gl = host.includes("indiatimes.com") || host.includes("thehindu.com") ? "IN" : "US";
       const q = `site:${host} ${catTerm}`;
-      return `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-IN&gl=IN&ceid=IN:en`;
+      return `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-${gl}&gl=${gl}&ceid=${gl}:en`;
     }
   } catch {
     // ignore
   }
   return null;
+}
+
+function cleanXml(raw: string): string {
+  return raw.replace(/^\uFEFF/, "").trim();
 }
 
 const parser = new Parser({
@@ -239,24 +246,43 @@ async function fetchRssSource(
     cache: "no-store",
   });
 
-  // Cloud IPs (e.g., Render) sometimes hit HTTP 403/406/429 WAF blocks on outlets like Times of India.
-  // Automatically fall back to Google News RSS scoped to that exact publisher & section.
-  if (!res.ok && (res.status === 403 || res.status === 406 || res.status === 429)) {
-    const fallbackUrl = getGoogleNewsFallbackUrl(source);
+  let feed: Awaited<ReturnType<typeof parser.parseString>> | null = null;
+  if (res.ok) {
+    const xml = cleanXml(await res.text());
+    try {
+      feed = await parser.parseString(xml);
+    } catch {
+      // Some publishers return HTTP 200 with an HTML bot-check/consent page instead of XML.
+      feed = null;
+    }
+  }
+
+  // Fallback to Google News RSS scoped to this publisher when blocked (403/406/429)
+  // or when the direct response wasn't valid XML.
+  if (!feed) {
+    const fallbackUrl =
+      res.status === 403 || res.status === 406 || res.status === 429 || res.ok
+        ? getGoogleNewsFallbackUrl(source)
+        : null;
     if (fallbackUrl) {
-      res = await fetch(fallbackUrl, {
+      const fbRes = await fetch(fallbackUrl, {
         headers: fetchHeaders,
         signal: AbortSignal.timeout(12000),
         cache: "no-store",
       });
+      if (fbRes.ok) {
+        const fbXml = cleanXml(await fbRes.text());
+        feed = await parser.parseString(fbXml);
+      } else {
+        throw new Error(`HTTP ${res.ok ? "invalid XML" : res.status} (fallback HTTP ${fbRes.status})`);
+      }
+    } else if (!res.ok) {
+      throw new Error(`HTTP ${res.status} fetching feed`);
+    } else {
+      throw new Error("Unable to parse XML.");
     }
   }
 
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} fetching feed`);
-  }
-  const xml = await res.text();
-  const feed = await parser.parseString(xml);
   const items = (feed.items ?? []).slice(0, 18);
 
   let added = 0;
