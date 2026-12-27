@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   List,
   Loader2,
+  MapPin,
   MessageSquare,
   RefreshCw,
   Search,
@@ -27,11 +28,13 @@ import {
   type SourceRecord,
   type TimeRange,
   type TopicCount,
+  type UserLocation,
 } from "@/lib/types";
 import { formatRelativeTime } from "@/lib/utils";
 import { ArticleCard } from "./ArticleCard";
 import { ArticleDrawer } from "./ArticleDrawer";
 import { BreakingTicker } from "./BreakingTicker";
+import { LocationBar } from "./LocationBar";
 import { QuickWidgetsStrip } from "./QuickWidgetsStrip";
 import { useToast } from "./ToastProvider";
 
@@ -44,6 +47,7 @@ const TIME_RANGES: Array<{ value: TimeRange; label: string }> = [
 
 const SORT_OPTIONS: Array<{ value: SortOption; label: string; icon: typeof Flame }> = [
   { value: "trending", label: "Trending", icon: Flame },
+  { value: "nearme", label: "Near Me", icon: MapPin },
   { value: "foryou", label: "For You", icon: UserCheck },
   { value: "latest", label: "Latest", icon: Clock },
   { value: "discussed", label: "Discussed", icon: MessageSquare },
@@ -79,6 +83,9 @@ export function FeedClient() {
   const [edition, setEdition] = useState<Edition>("all");
   const [viewMode, setViewMode] = useState<"grid" | "compact">("grid");
   const [autoRefreshMin, setAutoRefreshMin] = useState<number>(0);
+  const [userLocation, setUserLocation] = useState<UserLocation | null>(null);
+  const [showLocationBar, setShowLocationBar] = useState(false);
+  const [fetchingLocal, setFetchingLocal] = useState(false);
 
   const [searchInput, setSearchInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
@@ -102,6 +109,13 @@ export function FeedClient() {
       }
       const savedAuto = Number(localStorage.getItem("pulse-auto-refresh") ?? "0");
       if ([0, 15, 30, 60].includes(savedAuto)) setAutoRefreshMin(savedAuto);
+      const savedLoc = localStorage.getItem("pulse-user-location");
+      if (savedLoc) {
+        const parsed = JSON.parse(savedLoc) as UserLocation;
+        if (parsed?.city && Number.isFinite(parsed.lat) && Number.isFinite(parsed.lon)) {
+          setUserLocation(parsed);
+        }
+      }
     } catch {
       // ignore
     }
@@ -164,6 +178,11 @@ export function FeedClient() {
         if (sourceId !== "all") qs.set("sourceId", sourceId);
         if (topic) qs.set("topic", topic);
         if (searchQuery) qs.set("q", searchQuery);
+        if (userLocation) {
+          qs.set("lat", String(userLocation.lat));
+          qs.set("lon", String(userLocation.lon));
+          qs.set("city", userLocation.city);
+        }
 
         const res = await fetch(`/api/articles?${qs.toString()}`);
         if (!res.ok) throw new Error("Failed to load");
@@ -187,7 +206,7 @@ export function FeedClient() {
         setLoadingMore(false);
       }
     },
-    [category, sourceId, topic, sort, range, edition, searchQuery, pushToast]
+    [category, sourceId, topic, sort, range, edition, searchQuery, userLocation, pushToast]
   );
 
   const handleRefreshFeeds = useCallback(
@@ -258,7 +277,7 @@ export function FeedClient() {
       active = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [category, sourceId, topic, sort, range, edition, searchQuery]);
+  }, [category, sourceId, topic, sort, range, edition, searchQuery, userLocation]);
 
   async function handleToggleBookmark(article: ArticleRecord) {
     try {
@@ -364,6 +383,47 @@ export function FeedClient() {
     );
   }
 
+  const fetchLocalHeadlines = useCallback(
+    async (loc: UserLocation) => {
+      setFetchingLocal(true);
+      try {
+        const res = await fetch("/api/location/local-news", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            city: loc.city,
+            countryCode: loc.countryCode || "IN",
+          }),
+        });
+        if (!res.ok) throw new Error();
+        const data = (await res.json()) as { ingest?: { added?: number } };
+        await Promise.all([loadMeta(), loadArticles(0, false)]);
+        pushToast(
+          `Imported ${data.ingest?.added ?? 0} local headlines for ${loc.city}`,
+          "success"
+        );
+      } catch {
+        pushToast(`Could not fetch local news for ${loc.city}.`, "error");
+      } finally {
+        setFetchingLocal(false);
+      }
+    },
+    [loadMeta, loadArticles, pushToast]
+  );
+
+  function handleSelectLocation(loc: UserLocation, fetchLocal = false) {
+    setUserLocation(loc);
+    setSort("nearme");
+    try {
+      localStorage.setItem("pulse-user-location", JSON.stringify(loc));
+    } catch {
+      // ignore
+    }
+    if (fetchLocal) {
+      void fetchLocalHeadlines(loc);
+    }
+  }
+
   const hasFilters =
     category !== "All" ||
     sourceId !== "all" ||
@@ -371,7 +431,10 @@ export function FeedClient() {
     Boolean(searchQuery) ||
     edition !== "all";
   const showHero =
-    !hasFilters && sort === "trending" && viewMode === "grid" && articles.length > 0;
+    !hasFilters &&
+    (sort === "trending" || sort === "nearme") &&
+    viewMode === "grid" &&
+    articles.length > 0;
   const heroArticle = showHero ? articles[0] : null;
   const gridArticles = showHero ? articles.slice(1) : articles;
 
@@ -385,7 +448,24 @@ export function FeedClient() {
       </div>
 
       {/* Quick Widgets Strip (Weather, FX, BTC) */}
-      <QuickWidgetsStrip />
+      <QuickWidgetsStrip
+        userLocation={userLocation}
+        onOpenLocation={() => setShowLocationBar((v) => !v)}
+      />
+
+      {/* Location Picker Bar (Near Me / Distance Ranking) */}
+      {(showLocationBar || sort === "nearme") && (
+        <LocationBar
+          location={userLocation}
+          onSelectLocation={handleSelectLocation}
+          onFetchLocal={fetchLocalHeadlines}
+          fetchingLocal={fetchingLocal}
+          onClose={() => {
+            setShowLocationBar(false);
+            if (sort === "nearme" && !userLocation) setSort("trending");
+          }}
+        />
+      )}
 
       {/* Masthead Status & Search Row */}
       <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-[var(--border)]">
@@ -599,10 +679,17 @@ export function FeedClient() {
                 <button
                   key={opt.value}
                   type="button"
-                  onClick={() => setSort(opt.value)}
+                  onClick={() => {
+                    setSort(opt.value);
+                    if (opt.value === "nearme" && !userLocation) {
+                      setShowLocationBar(true);
+                    }
+                  }}
                   className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                     active
-                      ? "bg-[var(--surface-muted)] text-[var(--ink)]"
+                      ? opt.value === "nearme"
+                        ? "bg-teal-600 text-white"
+                        : "bg-[var(--surface-muted)] text-[var(--ink)]"
                       : "text-[var(--ink-muted)] hover:text-[var(--ink)]"
                   }`}
                 >

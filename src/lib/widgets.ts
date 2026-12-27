@@ -1,9 +1,13 @@
 import type { WidgetData } from "./types";
 
 const CITY_COORDS: Record<string, { lat: number; lon: number; label: string }> = {
+  Pune: { lat: 18.5204, lon: 73.8567, label: "Pune" },
   Delhi: { lat: 28.6139, lon: 77.209, label: "New Delhi" },
   Mumbai: { lat: 19.076, lon: 72.8777, label: "Mumbai" },
   Bengaluru: { lat: 12.9716, lon: 77.5946, label: "Bengaluru" },
+  Hyderabad: { lat: 17.385, lon: 78.4867, label: "Hyderabad" },
+  Chennai: { lat: 13.0827, lon: 80.2707, label: "Chennai" },
+  Kolkata: { lat: 22.5726, lon: 88.3639, label: "Kolkata" },
   London: { lat: 51.5072, lon: -0.1276, label: "London" },
   "New York": { lat: 40.7128, lon: -74.006, label: "New York" },
   Tokyo: { lat: 35.6762, lon: 139.6503, label: "Tokyo" },
@@ -32,14 +36,24 @@ declare global {
   var __pulseWidgetCache: Map<string, CacheEntry> | undefined;
 }
 
-export async function getWidgetData(cityInput?: string): Promise<WidgetData> {
-  const cityKey = cityInput && CITY_COORDS[cityInput] ? cityInput : "Delhi";
-  const coords = CITY_COORDS[cityKey];
+export async function getWidgetData(params?: {
+  city?: string;
+  lat?: number;
+  lon?: number;
+}): Promise<WidgetData> {
+  const hasCustomCoords = Number.isFinite(params?.lat) && Number.isFinite(params?.lon);
+  const cityKey = params?.city && CITY_COORDS[params.city] ? params.city : "Delhi";
+  const coords = hasCustomCoords
+    ? { lat: Number(params!.lat), lon: Number(params!.lon), label: params?.city || "Local" }
+    : CITY_COORDS[cityKey];
+  const cacheKey = hasCustomCoords
+    ? `${coords.lat.toFixed(2)},${coords.lon.toFixed(2)}:${coords.label}`
+    : cityKey;
 
   if (!globalThis.__pulseWidgetCache) {
     globalThis.__pulseWidgetCache = new Map();
   }
-  const cached = globalThis.__pulseWidgetCache.get(cityKey);
+  const cached = globalThis.__pulseWidgetCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.data;
   }
@@ -93,7 +107,7 @@ export async function getWidgetData(cityInput?: string): Promise<WidgetData> {
     updatedAt: new Date().toISOString(),
   };
 
-  globalThis.__pulseWidgetCache.set(cityKey, {
+  globalThis.__pulseWidgetCache.set(cacheKey, {
     data,
     expiresAt: Date.now() + 15 * 60 * 1000,
   });

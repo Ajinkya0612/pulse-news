@@ -1,14 +1,22 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CloudSun, Coins, DollarSign, TrendingUp, X } from "lucide-react";
-import type { WidgetData } from "@/lib/types";
+import { CloudSun, Coins, DollarSign, MapPin, TrendingUp, X } from "lucide-react";
+import type { UserLocation, WidgetData } from "@/lib/types";
 
 interface WidgetResponse extends WidgetData {
   cities?: string[];
 }
 
-export function QuickWidgetsStrip() {
+interface QuickWidgetsStripProps {
+  userLocation?: UserLocation | null;
+  onOpenLocation?: () => void;
+}
+
+export function QuickWidgetsStrip({
+  userLocation,
+  onOpenLocation,
+}: QuickWidgetsStripProps) {
   const [city, setCity] = useState("Delhi");
   const [data, setData] = useState<WidgetResponse | null>(null);
   const [hidden, setHidden] = useState(false);
@@ -29,7 +37,10 @@ export function QuickWidgetsStrip() {
   useEffect(() => {
     if (hidden) return;
     let active = true;
-    fetch(`/api/widgets?city=${encodeURIComponent(city)}`)
+    const qs = userLocation
+      ? `city=${encodeURIComponent(userLocation.city)}&lat=${userLocation.lat}&lon=${userLocation.lon}`
+      : `city=${encodeURIComponent(city)}`;
+    fetch(`/api/widgets?${qs}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((payload: WidgetResponse | null) => {
         if (active && payload) setData(payload);
@@ -38,7 +49,7 @@ export function QuickWidgetsStrip() {
     return () => {
       active = false;
     };
-  }, [city, hidden]);
+  }, [city, userLocation, hidden]);
 
   if (hidden || !data) return null;
   if (!data.weather && !data.fx && !data.btcUsd) return null;
@@ -67,18 +78,30 @@ export function QuickWidgetsStrip() {
         {data.weather && (
           <div className="inline-flex items-center gap-2 text-[var(--ink-secondary)]">
             <CloudSun className="h-3.5 w-3.5 text-amber-500 shrink-0" />
-            <select
-              value={city}
-              onChange={(e) => handleCityChange(e.target.value)}
-              aria-label="Select weather city"
-              className="bg-transparent font-medium text-[var(--ink)] focus:outline-none cursor-pointer"
-            >
-              {(data.cities ?? ["Delhi", "Mumbai", "Bengaluru", "London", "New York", "Tokyo"]).map((c) => (
-                <option key={c} value={c} className="bg-[var(--surface)] text-[var(--ink)]">
-                  {c}
-                </option>
-              ))}
-            </select>
+            {userLocation ? (
+              <button
+                type="button"
+                onClick={onOpenLocation}
+                className="inline-flex items-center gap-1 font-medium text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
+                title="Change location"
+              >
+                <MapPin className="h-3 w-3" />
+                {userLocation.city}
+              </button>
+            ) : (
+              <select
+                value={city}
+                onChange={(e) => handleCityChange(e.target.value)}
+                aria-label="Select weather city"
+                className="bg-transparent font-medium text-[var(--ink)] focus:outline-none cursor-pointer"
+              >
+                {(data.cities ?? ["Pune", "Delhi", "Mumbai", "Bengaluru", "London", "New York"]).map((c) => (
+                  <option key={c} value={c} className="bg-[var(--surface)] text-[var(--ink)]">
+                    {c}
+                  </option>
+                ))}
+              </select>
+            )}
             <span className="font-mono text-[var(--ink)] font-medium">
               {data.weather.tempC}°C
             </span>

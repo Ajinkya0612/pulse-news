@@ -10,9 +10,11 @@ import {
   ExternalLink,
   Flame,
   Layers,
+  MapPin,
   MessageSquare,
   Sparkles,
 } from "lucide-react";
+import { formatDistanceKm } from "@/lib/geo";
 import type { ArticleRecord } from "@/lib/types";
 import { formatRelativeTime, getHostname } from "@/lib/utils";
 import { AngleBadge } from "./AngleBadge";
@@ -79,6 +81,13 @@ export function ArticleCard({
               {article.category}
             </span>
             <AngleBadge angle={article.angle} />
+            {article.distanceKm !== undefined && (
+              <span className="inline-flex items-center gap-1 rounded bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-mono text-teal-700 dark:text-teal-300">
+                <MapPin className="h-2.5 w-2.5" />
+                {formatDistanceKm(article.distanceKm)}
+                {article.locationLabel ? ` · ${article.locationLabel}` : ""}
+              </span>
+            )}
             {coverageCount > 1 && (
               <span className="inline-flex items-center gap-1 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--accent)]">
                 <Layers className="h-2.5 w-2.5" />
@@ -150,6 +159,13 @@ export function ArticleCard({
                 Top Story · {article.trendingScore}
               </span>
               <AngleBadge angle={article.angle} />
+              {article.distanceKm !== undefined && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-teal-500/15 px-2.5 py-0.5 font-mono text-[11px] font-medium text-teal-700 dark:text-teal-300">
+                  <MapPin className="h-3 w-3" />
+                  {formatDistanceKm(article.distanceKm)}
+                  {article.locationLabel ? ` · ${article.locationLabel}` : ""}
+                </span>
+              )}
               <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink-secondary)]">
                 <SourceAvatar
                   name={article.sourceName}
@@ -364,6 +380,13 @@ export function ArticleCard({
             </span>
           )}
           <AngleBadge angle={article.angle} />
+          {article.distanceKm !== undefined && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300">
+              <MapPin className="h-2.5 w-2.5" />
+              {formatDistanceKm(article.distanceKm)}
+              {article.locationLabel ? ` · ${article.locationLabel}` : ""}
+            </span>
+          )}
           {!showImage && coverageCount > 1 && (
             <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]">
               <Layers className="h-2.5 w-2.5" />

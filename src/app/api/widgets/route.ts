@@ -5,8 +5,18 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
-    const city = req.nextUrl.searchParams.get("city") ?? "Delhi";
-    const data = await getWidgetData(city);
+    const sp = req.nextUrl.searchParams;
+    const city = sp.get("city") ?? undefined;
+    const latRaw = sp.get("lat");
+    const lonRaw = sp.get("lon");
+    const lat = latRaw !== null && latRaw !== "" ? Number(latRaw) : undefined;
+    const lon = lonRaw !== null && lonRaw !== "" ? Number(lonRaw) : undefined;
+
+    const data = await getWidgetData({
+      city,
+      lat: Number.isFinite(lat) ? lat : undefined,
+      lon: Number.isFinite(lon) ? lon : undefined,
+    });
     return NextResponse.json({ ...data, cities: AVAILABLE_CITIES });
   } catch (err) {
     console.error("GET /api/widgets error:", err);

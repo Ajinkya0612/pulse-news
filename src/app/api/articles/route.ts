@@ -10,7 +10,10 @@ export async function GET(req: NextRequest) {
     const sp = req.nextUrl.searchParams;
     const sortParam = sp.get("sort");
     const sort: SortOption =
-      sortParam === "latest" || sortParam === "discussed" || sortParam === "foryou"
+      sortParam === "latest" ||
+      sortParam === "discussed" ||
+      sortParam === "foryou" ||
+      sortParam === "nearme"
         ? sortParam
         : "trending";
 
@@ -28,6 +31,11 @@ export async function GET(req: NextRequest) {
     const limit = Number(sp.get("limit") ?? 30);
     const offset = Number(sp.get("offset") ?? 0);
 
+    const latParam = sp.get("lat");
+    const lonParam = sp.get("lon");
+    const lat = latParam !== null && latParam !== "" ? Number(latParam) : undefined;
+    const lon = lonParam !== null && lonParam !== "" ? Number(lonParam) : undefined;
+
     const data = queryArticles({
       q: sp.get("q") ?? undefined,
       category: sp.get("category") ?? undefined,
@@ -40,6 +48,9 @@ export async function GET(req: NextRequest) {
       edition,
       cluster: sp.get("cluster") !== "false",
       watchlistOnly: sp.get("watchlist") === "true",
+      lat: Number.isFinite(lat) ? lat : undefined,
+      lon: Number.isFinite(lon) ? lon : undefined,
+      city: sp.get("city") ?? undefined,
       limit: Number.isFinite(limit) ? limit : 30,
       offset: Number.isFinite(offset) ? offset : 0,
     });

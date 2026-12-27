@@ -21,6 +21,7 @@ import type {
 } from "./types";
 import { getActiveAiMode, inferReadingAngle } from "./ai";
 import { clusterArticles } from "./cluster";
+import { detectArticleLocation, haversineKm } from "./geo";
 
 const DATA_DIR = process.env.DATA_DIR?.trim() || path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "ai-pulse.db");
@@ -439,6 +440,9 @@ export function queryArticles(params: {
   edition?: Edition;
   cluster?: boolean;
   watchlistOnly?: boolean;
+  lat?: number;
+  lon?: number;
+  city?: string;
   limit?: number;
   offset?: number;
 }): {
@@ -519,9 +523,17 @@ export function queryArticles(params: {
     .get(...args) as { count: number } | undefined;
 
   const shouldPersonalize = sort === "foryou";
+  const shouldSortByDistance = sort === "nearme" && Number.isFinite(params.lat) && Number.isFinite(params.lon);
+  const hasUserCoords = Number.isFinite(params.lat) && Number.isFinite(params.lon);
   const shouldCluster = Boolean(params.cluster && !params.bookmarked && !params.q);
-  const fetchLimit = shouldPersonalize ? 220 : shouldCluster ? Math.min(220, offset + limit + 60) : limit;
-  const fetchOffset = shouldPersonalize || shouldCluster ? 0 : offset;
+  const fetchLimit = shouldSortByDistance
+    ? 500
+    : shouldPersonalize
+      ? 220
+      : shouldCluster
+        ? Math.min(220, offset + limit + 60)
+        : limit;
+  const fetchOffset = shouldSortByDistance || shouldPersonalize || shouldCluster ? 0 : offset;
 
   const rows = db
     .prepare(`
@@ -536,7 +548,32 @@ export function queryArticles(params: {
 
   let mapped = annotateWatchlist(rows.map(mapArticle), watchlistKeywords);
 
-  if (shouldPersonalize) {
+  if (hasUserCoords) {
+    const userLat = Number(params.lat);
+    const userLon = Number(params.lon);
+    const userCity = params.city ? { name: params.city, lat: userLat, lon: userLon } : undefined;
+    mapped = mapped.map((a) => {
+      const loc = detectArticleLocation(a.title, a.summary, a.sourceId, userCity);
+      const distanceKm = haversineKm(userLat, userLon, loc.lat, loc.lon);
+      return {
+        ...a,
+        locationLabel: loc.name,
+        distanceKm,
+      };
+    });
+  }
+
+  if (shouldSortByDistance) {
+    mapped = mapped.sort((a, b) => {
+      const da = a.distanceKm ?? 99999;
+      const db = b.distanceKm ?? 99999;
+      // Bucket slightly so stories inside the same city/radius sort by recency/trending
+      const bucketA = da <= 25 ? 0 : Math.floor(da / 50) * 50;
+      const bucketB = db <= 25 ? 0 : Math.floor(db / 50) * 50;
+      if (bucketA !== bucketB) return bucketA - bucketB;
+      return b.trendingScore - a.trendingScore;
+    });
+  } else if (shouldPersonalize) {
     const signalMap = getSignalWeights();
     mapped = mapped
       .map((a) => {
@@ -555,12 +592,12 @@ export function queryArticles(params: {
   }
 
   let total = Number(countRow?.count ?? 0);
-  if (shouldCluster) {
+  if (shouldCluster && !shouldSortByDistance) {
     mapped = clusterArticles(mapped);
     total = Math.max(mapped.length, total - Math.max(0, rows.length - mapped.length));
   }
 
-  if (shouldPersonalize || shouldCluster) {
+  if (shouldSortByDistance || shouldPersonalize || shouldCluster) {
     mapped = mapped.slice(offset, offset + limit);
   }
 

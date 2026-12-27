@@ -17,7 +17,7 @@ export type SourceType = "rss" | "hn" | "arxiv";
 
 export type SummaryMode = "extractive" | "gemini" | "openai";
 
-export type SortOption = "trending" | "latest" | "discussed" | "foryou";
+export type SortOption = "trending" | "latest" | "discussed" | "foryou" | "nearme";
 
 export type TimeRange = "24h" | "7d" | "30d" | "all";
 
@@ -87,6 +87,18 @@ export interface ArticleRecord {
   relatedArticles?: RelatedArticleStub[];
   matchedKeywords?: string[];
   personalScore?: number;
+  locationLabel?: string;
+  distanceKm?: number;
+}
+
+export interface UserLocation {
+  city: string;
+  region?: string;
+  country: string;
+  countryCode: string;
+  lat: number;
+  lon: number;
+  source?: "gps" | "ip" | "manual";
 }
 
 export interface TopicCount {

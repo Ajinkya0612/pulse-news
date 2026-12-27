@@ -12,10 +12,12 @@ import {
   Flame,
   Layers,
   Loader2,
+  MapPin,
   MessageSquare,
   Sparkles,
   X,
 } from "lucide-react";
+import { formatDistanceKm } from "@/lib/geo";
 import type { ArticleRecord } from "@/lib/types";
 import { articleToMarkdown, formatFullDate, formatRelativeTime, getHostname } from "@/lib/utils";
 import { AngleBadge } from "./AngleBadge";
@@ -147,6 +149,13 @@ export function ArticleDrawer({
             />
             <span className="font-semibold text-[var(--ink)]">{article.sourceName}</span>
             <AngleBadge angle={article.angle} />
+            {article.distanceKm !== undefined && (
+              <span className="inline-flex items-center gap-1 rounded bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-mono text-teal-700 dark:text-teal-300">
+                <MapPin className="h-2.5 w-2.5" />
+                {formatDistanceKm(article.distanceKm)}
+                {article.locationLabel ? ` · ${article.locationLabel}` : ""}
+              </span>
+            )}
             <span className="text-[var(--ink-muted)] hidden sm:inline">·</span>
             <span className="text-[var(--ink-muted)] font-mono hidden sm:inline">
               {getHostname(article.url)}
