@@ -237,7 +237,14 @@ export function listSources(): SourceRecord[] {
       FROM sources s
       LEFT JOIN articles a ON a.source_id = s.id
       GROUP BY s.id
-      ORDER BY s.is_custom ASC, s.name ASC
+      ORDER BY
+        CASE
+          WHEN s.enabled = 1 AND s.last_status = 'error' THEN 0
+          WHEN s.last_status = 'error' THEN 1
+          ELSE 2
+        END ASC,
+        s.is_custom ASC,
+        s.name ASC
     `)
     .all();
   return rows.map(mapSource);

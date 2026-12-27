@@ -37,6 +37,7 @@ export default function SourcesPage() {
   const [loading, setLoading] = useState(true);
   const [fetchingId, setFetchingId] = useState<string | null>(null);
   const [fetchingAll, setFetchingAll] = useState(false);
+  const [retryingErrors, setRetryingErrors] = useState(false);
 
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -200,9 +201,41 @@ export default function SourcesPage() {
     }
   }
 
+  async function handleRetryErrors() {
+    const failed = sources.filter((s) => s.enabled && s.lastStatus === "error");
+    if (failed.length === 0) return;
+    setRetryingErrors(true);
+    try {
+      await Promise.all(
+        failed.map((s) =>
+          fetch("/api/ingest", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sourceId: s.id }),
+          })
+        )
+      );
+      await loadSources();
+      pushToast(`Retried ${failed.length} errored source(s).`, "info");
+    } catch {
+      pushToast("Could not retry errored sources.", "error");
+    } finally {
+      setRetryingErrors(false);
+    }
+  }
+
   const trackedUrls = new Set(sources.map((s) => s.url.toLowerCase()));
+  const sortedSources = [...sources].sort((a, b) => {
+    const rank = (s: SourceRecord) =>
+      s.enabled && s.lastStatus === "error" ? 0 : s.lastStatus === "error" ? 1 : 2;
+    const diff = rank(a) - rank(b);
+    if (diff !== 0) return diff;
+    if (a.isCustom !== b.isCustom) return a.isCustom ? 1 : -1;
+    return a.name.localeCompare(b.name);
+  });
+  const erroredSources = sortedSources.filter((s) => s.enabled && s.lastStatus === "error");
   const healthyCount = sources.filter((s) => s.lastStatus === "ok").length;
-  const errorCount = sources.filter((s) => s.enabled && s.lastStatus === "error").length;
+  const errorCount = erroredSources.length;
   const totalStories = sources.reduce((sum, s) => sum + s.itemCount, 0);
 
   return (
@@ -228,6 +261,32 @@ export default function SourcesPage() {
           {fetchingAll ? "Syncing All…" : "Sync All Sources"}
         </button>
       </div>
+
+      {/* Error Alert Banner (pins failed sources right at top) */}
+      {errorCount > 0 && (
+        <section className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-sm">
+            <AlertCircle className="h-4 w-4 text-rose-600 dark:text-rose-400 mt-0.5 shrink-0" />
+            <div>
+              <p className="font-semibold text-rose-800 dark:text-rose-200">
+                {errorCount} source{errorCount > 1 ? "s" : ""} reported errors (pinned to top)
+              </p>
+              <p className="text-xs text-rose-700/90 dark:text-rose-300/90">
+                {erroredSources.map((s) => s.name).join(", ")}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleRetryErrors()}
+            disabled={retryingErrors}
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-rose-600 text-white text-xs font-medium hover:bg-rose-700 disabled:opacity-60 shrink-0 cursor-pointer self-start sm:self-auto"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${retryingErrors ? "animate-spin" : ""}`} />
+            {retryingErrors ? "Retrying…" : `Retry Failed (${errorCount})`}
+          </button>
+        </section>
+      )}
 
       {/* Health Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -349,11 +408,15 @@ export default function SourcesPage() {
           </div>
         ) : (
           <div className="divide-y divide-[var(--border)] rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-            {sources.map((source) => (
+            {sortedSources.map((source) => (
               <div
                 key={source.id}
                 className={`p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-                  !source.enabled ? "opacity-60" : ""
+                  !source.enabled
+                    ? "opacity-60"
+                    : source.lastStatus === "error"
+                      ? "bg-rose-500/[0.06]"
+                      : ""
                 }`}
               >
                 <div className="min-w-0 space-y-1">

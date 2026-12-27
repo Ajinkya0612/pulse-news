@@ -16,7 +16,34 @@ import {
 import type { Category, IngestSourceResult, IngestSummary, SourceRecord } from "./types";
 
 const USER_AGENT =
-  "AIPulse/1.0 (+https://localhost; AI News Aggregator RSS Reader)";
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
+const TOI_FALLBACK_QUERY: Record<string, string> = {
+  "toi-top": "site:timesofindia.indiatimes.com",
+  "toi-india": "site:timesofindia.indiatimes.com india",
+  "toi-business": "site:timesofindia.indiatimes.com business",
+  "toi-sports": "site:timesofindia.indiatimes.com sports",
+  "toi-tech": "site:timesofindia.indiatimes.com technology",
+  "toi-entertainment": "site:timesofindia.indiatimes.com entertainment",
+};
+
+function getGoogleNewsFallbackUrl(source: SourceRecord): string | null {
+  const mapped = TOI_FALLBACK_QUERY[source.id];
+  if (mapped) {
+    return `https://news.google.com/rss/search?q=${encodeURIComponent(mapped)}&hl=en-IN&gl=IN&ceid=IN:en`;
+  }
+  try {
+    const host = new URL(source.url).hostname.replace(/^www\./, "");
+    if (host.includes("indiatimes.com")) {
+      const catTerm = source.category.toLowerCase();
+      const q = `site:${host} ${catTerm}`;
+      return `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-IN&gl=IN&ceid=IN:en`;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
 
 const parser = new Parser({
   timeout: 12000,
@@ -30,6 +57,7 @@ const parser = new Parser({
   headers: {
     "User-Agent": USER_AGENT,
     Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
   },
 });
 
@@ -199,14 +227,31 @@ async function fetchRssSource(
   source: SourceRecord,
   topicFreq: Map<string, number>
 ): Promise<{ added: number; updated: number }> {
-  const res = await fetch(source.url, {
-    headers: {
-      "User-Agent": USER_AGENT,
-      Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
-    },
+  const fetchHeaders = {
+    "User-Agent": USER_AGENT,
+    Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+  };
+
+  let res = await fetch(source.url, {
+    headers: fetchHeaders,
     signal: AbortSignal.timeout(12000),
     cache: "no-store",
   });
+
+  // Cloud IPs (e.g., Render) sometimes hit HTTP 403/406/429 WAF blocks on outlets like Times of India.
+  // Automatically fall back to Google News RSS scoped to that exact publisher & section.
+  if (!res.ok && (res.status === 403 || res.status === 406 || res.status === 429)) {
+    const fallbackUrl = getGoogleNewsFallbackUrl(source);
+    if (fallbackUrl) {
+      res = await fetch(fallbackUrl, {
+        headers: fetchHeaders,
+        signal: AbortSignal.timeout(12000),
+        cache: "no-store",
+      });
+    }
+  }
+
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} fetching feed`);
   }
