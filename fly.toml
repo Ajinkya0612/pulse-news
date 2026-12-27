@@ -1,0 +1,40 @@
+# Fly.io configuration for Pulse News (Docker + Persistent SQLite Volume)
+# Deploy with:
+#   fly launch --copy-config --no-deploy
+#   fly volumes create pulse_data --size 1 --region bom
+#   fly deploy
+
+app = "pulse-news-app"
+primary_region = "bom"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  DATA_DIR = "/app/data"
+  PORT = "3000"
+
+[mounts]
+  source = "pulse_data"
+  destination = "/app/data"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "15s"
+    method = "GET"
+    path = "/api/status"
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1

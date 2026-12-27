@@ -1,0 +1,128 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg: #faf9f6;
+  --surface: #ffffff;
+  --surface-muted: #f2f0eb;
+  --border: #e5e2dc;
+  --border-strong: #d4d0c7;
+  --ink: #141413;
+  --ink-secondary: #58554f;
+  --ink-muted: #848078;
+  --accent: #254edb;
+  --accent-soft: #eef2ff;
+  --accent-ink: #1e3a8a;
+  --trending: #b45309;
+  --trending-soft: #fef3c7;
+}
+
+.dark {
+  --bg: #0c0d10;
+  --surface: #13151b;
+  --surface-muted: #1b1e27;
+  --border: #242833;
+  --border-strong: #323846;
+  --ink: #f3f2ee;
+  --ink-secondary: #a8abb5;
+  --ink-muted: #767a87;
+  --accent: #6c92ff;
+  --accent-soft: #1a2442;
+  --accent-ink: #b8cbff;
+  --trending: #f59e0b;
+  --trending-soft: #2c210e;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-border: var(--border);
+  --color-ink: var(--ink);
+  --color-ink-secondary: var(--ink-secondary);
+  --color-ink-muted: var(--ink-muted);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-newsreader), ui-serif, Georgia, serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+html,
+body {
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(100%);
+    opacity: 0.7;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.animate-drawer-in {
+  animation: drawer-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes fade-up {
+  from {
+    transform: translateY(8px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-fade-up {
+  animation: fade-up 0.26s ease-out forwards;
+}
+
+@keyframes ticker-scroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-ticker {
+  display: inline-flex;
+  animation: ticker-scroll 48s linear infinite;
+  width: max-content;
+}
+
+/* Remove native select arrows consistently in Chrome/Edge on Windows */
+select.clean-select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-image: none;
+}
+
+@media print {
+  header,
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}

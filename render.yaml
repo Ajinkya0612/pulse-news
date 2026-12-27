@@ -1,0 +1,33 @@
+# Render Blueprint for Pulse News (Docker + Persistent SQLite Disk)
+# Push this repo to GitHub, then go to https://dashboard.render.com/blueprints -> New Blueprint Instance
+services:
+  - type: web
+    name: pulse-news
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/status
+    autoDeploy: true
+    disk:
+      name: pulse-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /app/data
+      # Optional: add these in Render Dashboard for LLM summaries & digest delivery
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: DISCORD_WEBHOOK_URL
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: DIGEST_EMAIL_TO
+        sync: false
