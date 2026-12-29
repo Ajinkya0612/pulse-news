@@ -188,6 +188,12 @@ export interface WidgetData {
     gbpInr: number | null;
   } | null;
   btcUsd: number | null;
+  metals: {
+    goldUsdOz: number | null;
+    goldInr10g: number | null;
+    silverUsdOz: number | null;
+    silverInr1kg: number | null;
+  } | null;
   updatedAt: string;
 }
 

@@ -123,6 +123,46 @@ async function fetchBtcPrice(): Promise<number | null> {
   return null;
 }
 
+const TROY_OZ_GRAMS = 31.1034768;
+
+async function fetchMetalUsdOz(symbol: "XAU" | "XAG"): Promise<number | null> {
+  // Primary: gold-api.com (free, real-time spot, zero key)
+  try {
+    const res = await fetch(`https://api.gold-api.com/price/${symbol}`, {
+      signal: AbortSignal.timeout(5000),
+      cache: "no-store",
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { price?: number };
+      if (json.price && Number.isFinite(Number(json.price))) {
+        return Math.round(Number(json.price) * 100) / 100;
+      }
+    }
+  } catch {
+    // Fall through to backup
+  }
+
+  // Backup for Gold: Coinbase PAXG spot (1 PAXG = 1 fine troy oz of gold)
+  if (symbol === "XAU") {
+    try {
+      const res = await fetch("https://api.coinbase.com/v2/prices/PAXG-USD/spot", {
+        signal: AbortSignal.timeout(5000),
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { data?: { amount?: string } };
+        if (json.data?.amount && Number.isFinite(Number(json.data.amount))) {
+          return Math.round(Number(json.data.amount) * 100) / 100;
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return null;
+}
+
 export async function getWidgetData(params?: {
   city?: string;
   lat?: number;
@@ -145,7 +185,7 @@ export async function getWidgetData(params?: {
     return cached.data;
   }
 
-  const [weather, fxRes, btcUsd] = await Promise.all([
+  const [weather, fxRes, btcUsd, goldUsdOz, silverUsdOz] = await Promise.all([
     fetchWeather(coords.lat, coords.lon, coords.label),
     fetch("https://api.frankfurter.app/latest?from=USD&to=INR,EUR,GBP", {
       signal: AbortSignal.timeout(6000),
@@ -154,6 +194,8 @@ export async function getWidgetData(params?: {
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
     fetchBtcPrice(),
+    fetchMetalUsdOz("XAU"),
+    fetchMetalUsdOz("XAG"),
   ]);
 
   let fx: WidgetData["fx"] = null;
@@ -167,17 +209,35 @@ export async function getWidgetData(params?: {
     };
   }
 
+  const usdInrRate = fx?.usdInr ?? null;
+  const metals: WidgetData["metals"] =
+    goldUsdOz !== null || silverUsdOz !== null
+      ? {
+          goldUsdOz,
+          goldInr10g:
+            goldUsdOz !== null && usdInrRate !== null
+              ? Math.round((goldUsdOz / TROY_OZ_GRAMS) * 10 * usdInrRate)
+              : null,
+          silverUsdOz,
+          silverInr1kg:
+            silverUsdOz !== null && usdInrRate !== null
+              ? Math.round((silverUsdOz / TROY_OZ_GRAMS) * 1000 * usdInrRate)
+              : null,
+        }
+      : null;
+
   const data: WidgetData = {
     city: coords.label,
     weather,
     fx,
     btcUsd,
+    metals,
     updatedAt: new Date().toISOString(),
   };
 
   globalThis.__pulseWidgetCache.set(cacheKey, {
     data,
-    expiresAt: Date.now() + (weather ? 15 * 60 * 1000 : 2 * 60 * 1000),
+    expiresAt: Date.now() + (weather && metals ? 15 * 60 * 1000 : 2 * 60 * 1000),
   });
 
   return data;

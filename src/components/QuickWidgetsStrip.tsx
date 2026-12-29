@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CloudSun, Coins, DollarSign, MapPin, TrendingUp, X } from "lucide-react";
+import { CloudSun, Coins, DollarSign, Gem, MapPin, TrendingUp, X } from "lucide-react";
 import { QUICK_LOCATIONS } from "@/lib/geo";
 import type { UserLocation, WidgetData } from "@/lib/types";
 
@@ -18,6 +18,8 @@ const CITY_LOOKUP: Record<string, { lat: number; lon: number }> = Object.fromEnt
   QUICK_LOCATIONS.map((l) => [l.city, { lat: l.lat, lon: l.lon }])
 );
 CITY_LOOKUP.Delhi = { lat: 28.6139, lon: 77.209 };
+
+const TROY_OZ_GRAMS = 31.1034768;
 
 function wmoCodeToLabel(code: number): string {
   if (code === 0) return "Clear";
@@ -70,9 +72,53 @@ export function QuickWidgetsStrip({
           weather: null,
           fx: null,
           btcUsd: null,
+          metals: null,
           updatedAt: new Date().toISOString(),
         };
         setData(base);
+
+        // If cloud server IP was rate-limited by gold-api.com, fetch spot metals directly from the user's browser (CORS: *)
+        if (!base.metals || base.metals.goldUsdOz === null || base.metals.silverUsdOz === null) {
+          void Promise.all([
+            base.metals?.goldUsdOz != null
+              ? Promise.resolve(base.metals.goldUsdOz)
+              : fetch("https://api.gold-api.com/price/XAU")
+                  .then((r) => (r.ok ? r.json() : null))
+                  .then((j: { price?: number } | null) =>
+                    j?.price ? Math.round(Number(j.price) * 100) / 100 : null
+                  )
+                  .catch(() => null),
+            base.metals?.silverUsdOz != null
+              ? Promise.resolve(base.metals.silverUsdOz)
+              : fetch("https://api.gold-api.com/price/XAG")
+                  .then((r) => (r.ok ? r.json() : null))
+                  .then((j: { price?: number } | null) =>
+                    j?.price ? Math.round(Number(j.price) * 100) / 100 : null
+                  )
+                  .catch(() => null),
+          ]).then(([goldUsdOz, silverUsdOz]) => {
+            if (!active || (goldUsdOz === null && silverUsdOz === null)) return;
+            setData((prev) => {
+              if (!prev) return prev;
+              const rate = prev.fx?.usdInr ?? null;
+              return {
+                ...prev,
+                metals: {
+                  goldUsdOz,
+                  goldInr10g:
+                    goldUsdOz !== null && rate !== null
+                      ? Math.round((goldUsdOz / TROY_OZ_GRAMS) * 10 * rate)
+                      : null,
+                  silverUsdOz,
+                  silverInr1kg:
+                    silverUsdOz !== null && rate !== null
+                      ? Math.round((silverUsdOz / TROY_OZ_GRAMS) * 1000 * rate)
+                      : null,
+                },
+              };
+            });
+          });
+        }
 
         // If cloud server IP was rate-limited by Open-Meteo, fetch weather directly from the user's browser!
         if (!base.weather) {
@@ -215,6 +261,36 @@ export function QuickWidgetsStrip({
             <TrendingUp className="h-3.5 w-3.5 text-[var(--accent)] shrink-0" />
             <span>EUR/INR</span>
             <span className="text-[var(--ink)] font-medium">₹{data.fx.eurInr.toFixed(2)}</span>
+          </div>
+        )}
+
+        {data?.metals?.goldUsdOz != null && (
+          <div
+            className="inline-flex items-center gap-1.5 font-mono text-[var(--ink-secondary)]"
+            title={`Gold 24K spot: $${data.metals.goldUsdOz.toLocaleString("en-US")}/oz (international spot equivalent; Indian retail adds import duty & GST)`}
+          >
+            <Gem className="h-3.5 w-3.5 text-yellow-500 shrink-0" />
+            <span>Gold 10g</span>
+            <span className="text-[var(--ink)] font-medium">
+              {data.metals.goldInr10g != null
+                ? `₹${data.metals.goldInr10g.toLocaleString("en-IN")}`
+                : `$${Math.round(data.metals.goldUsdOz).toLocaleString("en-US")}/oz`}
+            </span>
+          </div>
+        )}
+
+        {data?.metals?.silverUsdOz != null && (
+          <div
+            className="inline-flex items-center gap-1.5 font-mono text-[var(--ink-secondary)]"
+            title={`Silver spot: $${data.metals.silverUsdOz.toFixed(2)}/oz (international spot equivalent; Indian retail adds import duty & GST)`}
+          >
+            <Gem className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+            <span>Silver 1kg</span>
+            <span className="text-[var(--ink)] font-medium">
+              {data.metals.silverInr1kg != null
+                ? `₹${data.metals.silverInr1kg.toLocaleString("en-IN")}`
+                : `$${data.metals.silverUsdOz.toFixed(2)}/oz`}
+            </span>
           </div>
         )}
 
