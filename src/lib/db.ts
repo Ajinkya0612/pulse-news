@@ -698,14 +698,23 @@ export function updateArticleSummary(
   id: string,
   summary: string,
   keyPoints: string[],
-  mode: SummaryMode
+  mode: SummaryMode,
+  rawExcerpt?: string
 ): ArticleRecord | null {
   const db = getDb();
-  db.prepare(`
-    UPDATE articles
-    SET summary = ?, key_points = ?, summary_mode = ?
-    WHERE id = ?
-  `).run(summary, JSON.stringify(keyPoints), mode, id);
+  if (rawExcerpt && rawExcerpt.trim()) {
+    db.prepare(`
+      UPDATE articles
+      SET summary = ?, key_points = ?, summary_mode = ?, raw_excerpt = ?
+      WHERE id = ?
+    `).run(summary, JSON.stringify(keyPoints), mode, rawExcerpt.trim().slice(0, 3500), id);
+  } else {
+    db.prepare(`
+      UPDATE articles
+      SET summary = ?, key_points = ?, summary_mode = ?
+      WHERE id = ?
+    `).run(summary, JSON.stringify(keyPoints), mode, id);
+  }
   return getArticleById(id);
 }
 

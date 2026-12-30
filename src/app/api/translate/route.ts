@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { getOpenAiConfig } from "@/lib/ai";
 import { getLanguageByCode } from "@/lib/languages";
 
 export const dynamic = "force-dynamic";
@@ -126,8 +127,8 @@ async function translateBatchWithLLM(
   langLabel: string
 ): Promise<string[] | null> {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  const openaiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!geminiKey && !openaiKey) return null;
+  const openAi = getOpenAiConfig();
+  if (!geminiKey && !openAi) return null;
 
   const prompt = `Translate each news string in the JSON array below into natural, journalistic ${langLabel}.
 Preserve numbers, URLs, proper nouns, and citations like [1].
@@ -155,29 +156,32 @@ ${JSON.stringify(texts)}`;
       if (!res.ok) return null;
       const data = await res.json();
       rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
-    } else if (openaiKey) {
-      const model = process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
-      const res = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${openaiKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: "user", content: prompt }],
-          response_format: { type: "json_object" },
-          temperature: 0.1,
-        }),
-        signal: AbortSignal.timeout(15000),
-      });
+    } else if (openAi) {
+      const send = (withFormat: boolean) =>
+        fetch(openAi.url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${openAi.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: openAi.model,
+            messages: [{ role: "user", content: prompt }],
+            ...(withFormat ? { response_format: { type: "json_object" } } : {}),
+            temperature: 0.1,
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+      let res = await send(true);
+      if (!res.ok && res.status === 400) res = await send(false);
       if (!res.ok) return null;
       const data = await res.json();
       rawJson = data?.choices?.[0]?.message?.content ?? "";
     }
 
     if (!rawJson) return null;
-    const parsed = JSON.parse(rawJson) as { translations?: unknown };
+    const cleaned = rawJson.replace(/^```(?:json)?\s*|\s*```$/gi, "").trim();
+    const parsed = JSON.parse(cleaned) as { translations?: unknown };
     if (!Array.isArray(parsed.translations) || parsed.translations.length !== texts.length) {
       return null;
     }

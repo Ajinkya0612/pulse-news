@@ -329,12 +329,32 @@ export function computeTrendingScore(params: {
   return Math.round((recency + engagement + topicHeat + editorial) * 10) / 10;
 }
 
+export function getOpenAiConfig(): { url: string; apiKey: string; model: string; isCustom: boolean } | null {
+  const baseUrl = process.env.OPENAI_BASE_URL?.trim();
+  const apiKey = process.env.OPENAI_API_KEY?.trim() || (baseUrl ? "ollama" : "");
+  if (!apiKey) return null;
+
+  const cleanBase = (baseUrl || "https://api.openai.com/v1").replace(/\/+$/, "");
+  const url = cleanBase.endsWith("/chat/completions")
+    ? cleanBase
+    : `${cleanBase}/chat/completions`;
+  const isCustom = Boolean(baseUrl && !baseUrl.includes("api.openai.com"));
+  const model =
+    process.env.OPENAI_MODEL?.trim() || (isCustom ? "llama-3.3-70b-versatile" : "gpt-4o-mini");
+
+  return { url, apiKey, model, isCustom };
+}
+
 export function getActiveAiMode(): { mode: SummaryMode; label: string } {
   if (process.env.GEMINI_API_KEY?.trim()) {
     return { mode: "gemini", label: "Gemini AI" };
   }
-  if (process.env.OPENAI_API_KEY?.trim()) {
-    return { mode: "openai", label: "OpenAI" };
+  const openAi = getOpenAiConfig();
+  if (openAi) {
+    return {
+      mode: "openai",
+      label: openAi.isCustom ? `Open LLM (${openAi.model.split("/").pop()})` : "OpenAI",
+    };
   }
   return { mode: "extractive", label: "Smart Local" };
 }
@@ -344,10 +364,10 @@ export async function summarizeWithLLM(
   content: string
 ): Promise<{ summary: string; keyPoints: string[]; mode: SummaryMode } | null> {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  const openaiKey = process.env.OPENAI_API_KEY?.trim();
+  const openAi = getOpenAiConfig();
   const cleanText = stripHtml(content).slice(0, 3500);
 
-  if (!geminiKey && !openaiKey) return null;
+  if (!geminiKey && !openAi) return null;
 
   const prompt = `Summarize this news story concisely for a busy reader.
 Return strictly valid JSON with keys:
@@ -379,30 +399,14 @@ Content: ${cleanText || title}`;
       const data = await res.json();
       rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
       mode = "gemini";
-    } else if (openaiKey) {
-      const model = process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
-      const res = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${openaiKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: "user", content: prompt }],
-          response_format: { type: "json_object" },
-          temperature: 0.2,
-        }),
-        signal: AbortSignal.timeout(12000),
-      });
-      if (!res.ok) return null;
-      const data = await res.json();
-      rawJson = data?.choices?.[0]?.message?.content ?? "";
+    } else if (openAi) {
+      rawJson = (await callOpenAiCompatible(openAi, prompt, true, 0.2, 12000)) ?? "";
       mode = "openai";
     }
 
     if (!rawJson) return null;
-    const parsed = JSON.parse(rawJson) as { summary?: string; keyPoints?: string[] };
+    const cleanedJson = rawJson.replace(/^```(?:json)?\s*|\s*```$/gi, "").trim();
+    const parsed = JSON.parse(cleanedJson) as { summary?: string; keyPoints?: string[] };
     if (!parsed.summary || typeof parsed.summary !== "string") return null;
 
     return {
@@ -533,9 +537,46 @@ ${context}`;
   };
 }
 
+async function callOpenAiCompatible(
+  config: NonNullable<ReturnType<typeof getOpenAiConfig>>,
+  prompt: string,
+  wantJson: boolean,
+  temperature: number,
+  timeoutMs: number
+): Promise<string | null> {
+  const send = async (withJsonFormat: boolean) => {
+    const payload: Record<string, unknown> = {
+      model: config.model,
+      messages: [{ role: "user", content: prompt }],
+      temperature,
+    };
+    if (withJsonFormat) {
+      payload.response_format = { type: "json_object" };
+    }
+    return fetch(config.url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${config.apiKey}`,
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  };
+
+  let res = await send(wantJson);
+  // Some open-weights endpoints (older Ollama/vLLM builds) reject response_format
+  if (!res.ok && wantJson && res.status === 400) {
+    res = await send(false);
+  }
+  if (!res.ok) return null;
+  const data = await res.json();
+  return data?.choices?.[0]?.message?.content ?? null;
+}
+
 async function callSimpleTextLLM(prompt: string): Promise<string | null> {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  const openaiKey = process.env.OPENAI_API_KEY?.trim();
+  const openAi = getOpenAiConfig();
   if (geminiKey) {
     const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
     const res = await fetch(
@@ -554,31 +595,15 @@ async function callSimpleTextLLM(prompt: string): Promise<string | null> {
     const data = await res.json();
     return data?.candidates?.[0]?.content?.parts?.[0]?.text ?? null;
   }
-  if (openaiKey) {
-    const model = process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${openaiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: "user", content: prompt }],
-        temperature: 0.25,
-      }),
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data?.choices?.[0]?.message?.content ?? null;
+  if (openAi) {
+    return callOpenAiCompatible(openAi, prompt, false, 0.25, 15000);
   }
   return null;
 }
 
 async function callSimpleJsonLLM(prompt: string): Promise<{ headline?: string; overview?: string } | null> {
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  const openaiKey = process.env.OPENAI_API_KEY?.trim();
+  const openAi = getOpenAiConfig();
   if (geminiKey) {
     const model = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
     const res = await fetch(
@@ -598,26 +623,11 @@ async function callSimpleJsonLLM(prompt: string): Promise<{ headline?: string; o
     const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
     return raw ? (JSON.parse(raw) as { headline?: string; overview?: string }) : null;
   }
-  if (openaiKey) {
-    const model = process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${openaiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: "user", content: prompt }],
-        response_format: { type: "json_object" },
-        temperature: 0.3,
-      }),
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) return null;
-    const data = await res.json();
-    const raw = data?.choices?.[0]?.message?.content ?? "";
-    return raw ? (JSON.parse(raw) as { headline?: string; overview?: string }) : null;
+  if (openAi) {
+    const raw = await callOpenAiCompatible(openAi, prompt, true, 0.3, 15000);
+    if (!raw) return null;
+    const cleaned = raw.replace(/^```(?:json)?\s*|\s*```$/gi, "").trim();
+    return cleaned ? (JSON.parse(cleaned) as { headline?: string; overview?: string }) : null;
   }
   return null;
 }

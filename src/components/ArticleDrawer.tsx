@@ -132,12 +132,14 @@ export function ArticleDrawer({
         article: ArticleRecord;
         usedLlm: boolean;
         mode: string;
+        scraped?: boolean;
       };
       onUpdate(data.article);
+      const sourceNote = data.scraped ? "Fetched fuller article text & " : "";
       pushToast(
         data.usedLlm
-          ? `Summary upgraded using ${data.mode.toUpperCase()}.`
-          : "Summary refreshed in Smart Local mode (add GEMINI_API_KEY for LLM summaries).",
+          ? `${sourceNote}upgraded summary using ${data.mode.toUpperCase()}.`
+          : `${sourceNote}refreshed summary in Smart Local mode (add GEMINI_API_KEY or OPENAI_BASE_URL for LLM summaries).`,
         "info"
       );
     } catch {
